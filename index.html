@@ -316,6 +316,7 @@ var POLL       = null;
   var uid       = paramUid ? String(paramUid).trim() : "anonymous";
   var uidReady  = !!paramUid;
   var hasVoted  = false;
+  var previewMode = false;
   var selected  = null;
 
   var CACHE_KEY = (courseId && pollId && intakeId)
@@ -333,6 +334,7 @@ var POLL       = null;
 
   window.addEventListener("message", function(event) {
     if (!event.data || event.data.type !== "moodleUserId") return;
+    previewMode = (event.data.preview === true);
     if (event.data.userId && String(event.data.userId) !== "0") {
       var newUid = String(event.data.userId).trim();
       if (uid !== newUid) {
@@ -500,10 +502,43 @@ var POLL       = null;
       });
     }
 
+    // Staff preview (Moodle "Switch role"): show results but record nothing.
+    function runPreviewVote(chosenOption) {
+      document.getElementById("submit-btn").disabled = true;
+      document.querySelectorAll(".option-btn").forEach(function(b) { b.disabled = true; });
+      hide("vote-view");
+      setLoadingMessage("Loading results...");
+      show("loading-view");
+      if (window.__triggerFrameHeight) window.__triggerFrameHeight();
+
+      var url = SCRIPT_URL +
+        "&action=results" +
+        "&intakeId=" + encodeURIComponent(intakeId) +
+        "&pollId="   + encodeURIComponent(pollId);
+
+      function finish(counts, total) {
+        hide("loading-view");
+        renderResults(counts || {}, total || 0, false, chosenOption);
+        document.getElementById("footer-text").textContent = "Preview mode: your vote was not recorded.";
+        if (window.__triggerFrameHeight) window.__triggerFrameHeight();
+      }
+
+      fetchWithTimeout(url, { method: "GET" }, 8000)
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+          if (data && data.ok) finish(data.counts, data.total); else finish({}, 0);
+        })
+        .catch(function() { finish({}, 0); });
+    }
+
     window.submitVote = function() {
       if (selected === null) return;
 
       var chosenOption = POLL.options[selected];
+      if (previewMode) {
+        runPreviewVote(chosenOption);
+        return;
+      }
       hasVoted = true;
 
       if (CACHE_KEY) localStorage.setItem(CACHE_KEY, chosenOption);
