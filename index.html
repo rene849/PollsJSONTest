@@ -294,6 +294,7 @@ var POLL       = null;
 
   <!-- View 2: Active Voting Form -->
   <div id="vote-view">
+    <div class="error-banner" id="vote-error" role="alert" style="display:none; margin-bottom:12px;"></div>
     <div class="options" id="options-list" role="group" aria-labelledby="poll-question"></div>
     <button class="submit-btn" id="submit-btn" onclick="submitVote()" disabled>Submit</button>
   </div>
@@ -582,9 +583,7 @@ var POLL       = null;
     };
 
     function recordVote(chosenOption) {
-      hasVoted = true;
-
-      if (CACHE_KEY) safeStore.set(CACHE_KEY, chosenOption);
+      hide("vote-error");
 
       document.getElementById("submit-btn").disabled = true;
       document.querySelectorAll(".option-btn").forEach(function(b) { b.disabled = true; });
@@ -611,30 +610,36 @@ var POLL       = null;
         .then(function(r) { return r.json(); })
         .then(function(data) {
           if (data.ok && data.counts && data.total > 0) {
+            hasVoted = true;
+            if (CACHE_KEY) safeStore.set(CACHE_KEY, (data.already && data.answer) ? data.answer : chosenOption);
             hide("loading-view");
             renderResults(data.counts, data.total, true, (data.already && data.answer) ? data.answer : chosenOption);
           } else if (attempts < 3) {
             setTimeout(executeVoteRequest, 400 * attempts);
           } else {
-            fallbackLocalRender(chosenOption);
+            showRetry();
           }
         })
         .catch(function() {
           if (attempts < 3) {
             setTimeout(executeVoteRequest, 400 * attempts);
           } else {
-            fallbackLocalRender(chosenOption);
+            showRetry();
           }
         });
       }
 
-      function fallbackLocalRender(myChoice) {
+      // All attempts failed: keep the choice selected and let the student try again.
+      function showRetry() {
         hide("loading-view");
-        var optimisticCounts = {};
-        POLL.options.forEach(function(opt) {
-          optimisticCounts[opt] = (opt === myChoice) ? 1 : 0;
-        });
-        renderResults(optimisticCounts, 1, true, myChoice);
+        show("vote-view");
+        document.querySelectorAll(".option-btn").forEach(function(b) { b.disabled = false; });
+        var btn = document.getElementById("submit-btn");
+        btn.disabled = false;
+        document.getElementById("vote-error").style.display = "block";
+        document.getElementById("vote-error").textContent = "Your vote wasn’t saved. Please try again.";
+        btn.focus({ preventScroll: true });
+        if (window.__triggerFrameHeight) window.__triggerFrameHeight();
       }
 
       executeVoteRequest();
