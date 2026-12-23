@@ -266,8 +266,10 @@
   }
 
 /* Match the interactive PDFs: at their mobile breakpoint (<=690px) the card fills the frame
-   (12px inset from the body padding) instead of being capped at 600px. Desktop is unchanged. */
+   instead of being capped at 600px, with the same 12px inset on each side.
+   (html AND body both had 12px padding = 24px; drop the html one so the inset is 12px.) Desktop is unchanged. */
 @media (max-width: 690px) {
+  html { padding: 0; }
   .poll { max-width: none; }
 }
 </style>
