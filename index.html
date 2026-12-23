@@ -313,7 +313,26 @@ var POLL       = null;
   var pollId    = urlParams.get("pollID")   || null;
   var paramUid  = urlParams.get("uid")      || null;
 
-  var uid       = paramUid ? String(paramUid).trim() : "anonymous";
+  // Storage can be blocked inside cross-site iframes (e.g. 3rd-party cookies off).
+  // Never let that stop anyone from voting.
+  var safeStore = {
+    get:    function(k)   { try { return localStorage.getItem(k); }    catch (e) { return null; } },
+    set:    function(k,v) { try { localStorage.setItem(k, v); }        catch (e) {} },
+    remove: function(k)   { try { localStorage.removeItem(k); }        catch (e) {} }
+  };
+
+  // No Moodle ID? Use a random per-browser id ("anon-...") so the vote is still
+  // recorded and repeat votes from the same browser are recognised.
+  function getAnonId() {
+    var id = safeStore.get("poll_anon_id");
+    if (!id) {
+      id = "anon-" + Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
+      safeStore.set("poll_anon_id", id);
+    }
+    return id;
+  }
+
+  var uid       = paramUid ? String(paramUid).trim() : getAnonId();
   var uidReady  = !!paramUid;
   var hasVoted  = false;
   var previewMode = false;
@@ -398,7 +417,7 @@ var POLL       = null;
     document.getElementById("poll-question").textContent = POLL.question;
     buildOptions();
 
-    var cachedAnswer = CACHE_KEY ? localStorage.getItem(CACHE_KEY) : null;
+    var cachedAnswer = CACHE_KEY ? safeStore.get(CACHE_KEY) : null;
 
     if (cachedAnswer) {
       hasVoted = true;
@@ -435,10 +454,10 @@ var POLL       = null;
 
           if (data.voted) {
             var trueAnswer = data.answer;
-            if (CACHE_KEY) localStorage.setItem(CACHE_KEY, trueAnswer);
+            if (CACHE_KEY) safeStore.set(CACHE_KEY, trueAnswer);
             renderResults(data.counts || {}, data.total || 0, false, trueAnswer);
           } else {
-            if (CACHE_KEY) localStorage.removeItem(CACHE_KEY);
+            if (CACHE_KEY) safeStore.remove(CACHE_KEY);
             hasVoted = false;
             hide("results-view");
             show("vote-view");
@@ -453,7 +472,7 @@ var POLL       = null;
     }
 
     function handleLoadFailure() {
-      var cachedAnswer = CACHE_KEY ? localStorage.getItem(CACHE_KEY) : null;
+      var cachedAnswer = CACHE_KEY ? safeStore.get(CACHE_KEY) : null;
       if (cachedAnswer) {
         show("results-view");
         document.getElementById("footer-text").textContent = "You’ve already voted.";
@@ -533,15 +552,31 @@ var POLL       = null;
 
     window.submitVote = function() {
       if (selected === null) return;
-
       var chosenOption = POLL.options[selected];
-      if (previewMode) {
-        runPreviewVote(chosenOption);
-        return;
-      }
+
+      if (previewMode) { runPreviewVote(chosenOption); return; }
+      if (uidReady)    { recordVote(chosenOption);     return; }
+
+      // No Moodle ID yet: ask Moodle once more and give it a moment. If it
+      // still does not answer, the vote is recorded under the anonymous id.
+      document.getElementById("submit-btn").disabled = true;
+      document.querySelectorAll(".option-btn").forEach(function(b) { b.disabled = true; });
+      hide("vote-view");
+      setLoadingMessage("Submitting your vote...");
+      show("loading-view");
+      if (window.__triggerFrameHeight) window.__triggerFrameHeight();
+
+      if (window.parent) window.parent.postMessage({ type: 'requestMoodleUserId' }, '*');
+      setTimeout(function() {
+        if (previewMode) runPreviewVote(chosenOption);
+        else             recordVote(chosenOption);
+      }, 1500);
+    };
+
+    function recordVote(chosenOption) {
       hasVoted = true;
 
-      if (CACHE_KEY) localStorage.setItem(CACHE_KEY, chosenOption);
+      if (CACHE_KEY) safeStore.set(CACHE_KEY, chosenOption);
 
       document.getElementById("submit-btn").disabled = true;
       document.querySelectorAll(".option-btn").forEach(function(b) { b.disabled = true; });
@@ -569,7 +604,7 @@ var POLL       = null;
         .then(function(data) {
           if (data.ok && data.counts && data.total > 0) {
             hide("loading-view");
-            renderResults(data.counts, data.total, true, chosenOption);
+            renderResults(data.counts, data.total, true, (data.already && data.answer) ? data.answer : chosenOption);
           } else if (attempts < 3) {
             setTimeout(executeVoteRequest, 400 * attempts);
           } else {
@@ -595,7 +630,7 @@ var POLL       = null;
       }
 
       executeVoteRequest();
-    };
+    }
 
     function renderResults(counts, total, justVoted, myAnswer) {
       var box       = document.getElementById("results-list");
